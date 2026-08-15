@@ -19,6 +19,12 @@ export class ErdRenderer {
   private dragOffsetX: number = 0;
   private dragOffsetY: number = 0;
 
+  // Pinch zoom state for touch devices
+  private initialPinchDistance: number | null = null;
+  private initialPinchZoom: number = 1;
+  private initialPinchCenter: { x: number; y: number } | null = null;
+  private initialPan: { x: number; y: number } | null = null;
+
   // Selected state
   private selectedTableName: string | null = null;
 
@@ -31,6 +37,8 @@ export class ErdRenderer {
     this.svg.style.width = '100%';
     this.svg.style.height = '100%';
     this.svg.style.cursor = 'grab';
+    this.svg.style.touchAction = 'none';
+    this.container.style.touchAction = 'none';
     this.container.appendChild(this.svg);
 
     this.attachEventListeners();
@@ -266,6 +274,18 @@ export class ErdRenderer {
       this.render();
     });
 
+    g.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 1) {
+        e.stopPropagation();
+        this.selectedTableName = table.name;
+        this.draggingTable = table;
+        const touch = e.touches[0];
+        this.dragOffsetX = (touch.clientX - this.panX) / this.zoom - (table.x || 0);
+        this.dragOffsetY = (touch.clientY - this.panY) / this.zoom - (table.y || 0);
+        this.render();
+      }
+    }, { passive: false });
+
     return g;
   }
 
@@ -361,6 +381,92 @@ export class ErdRenderer {
       this.isPanning = false;
       this.draggingTable = null;
       this.svg.style.cursor = 'grab';
+    });
+
+    // Touch events for mobile / handphone navigation
+    this.svg.addEventListener('touchstart', (e: TouchEvent) => {
+      if (e.touches.length === 1) {
+        if (e.target === this.svg || (e.target as HTMLElement).tagName === 'rect') {
+          this.isPanning = true;
+          const touch = e.touches[0];
+          this.startPanX = touch.clientX - this.panX;
+          this.startPanY = touch.clientY - this.panY;
+          this.selectedTableName = null;
+          this.render();
+        }
+      } else if (e.touches.length === 2) {
+        // Multi-touch pinch start
+        this.isPanning = false;
+        this.draggingTable = null;
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        this.initialPinchDistance = Math.hypot(dx, dy);
+        this.initialPinchZoom = this.zoom;
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        const rect = this.container.getBoundingClientRect();
+        this.initialPinchCenter = { x: midX - rect.left, y: midY - rect.top };
+        this.initialPan = { x: this.panX, y: this.panY };
+      }
+    }, { passive: false });
+
+    window.addEventListener('touchmove', (e: TouchEvent) => {
+      if (e.touches.length === 2 && this.initialPinchDistance && this.initialPinchCenter && this.initialPan) {
+        if (e.cancelable) e.preventDefault();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const currentDist = Math.hypot(dx, dy);
+        const scale = currentDist / this.initialPinchDistance;
+        const newZoom = Math.max(0.2, Math.min(3, this.initialPinchZoom * scale));
+        
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        const rect = this.container.getBoundingClientRect();
+        const curCenterX = midX - rect.left;
+        const curCenterY = midY - rect.top;
+
+        this.panX = curCenterX - (this.initialPinchCenter.x - this.initialPan.x) * (newZoom / this.initialPinchZoom);
+        this.panY = curCenterY - (this.initialPinchCenter.y - this.initialPan.y) * (newZoom / this.initialPinchZoom);
+        this.zoom = newZoom;
+        this.updateTransform();
+      } else if (e.touches.length === 1) {
+        const touch = e.touches[0];
+        if (this.isPanning) {
+          if (e.cancelable) e.preventDefault();
+          this.panX = touch.clientX - this.startPanX;
+          this.panY = touch.clientY - this.startPanY;
+          this.updateTransform();
+        } else if (this.draggingTable) {
+          if (e.cancelable) e.preventDefault();
+          this.draggingTable.x = (touch.clientX - this.panX) / this.zoom - this.dragOffsetX;
+          this.draggingTable.y = (touch.clientY - this.panY) / this.zoom - this.dragOffsetY;
+          this.render();
+        }
+      }
+    }, { passive: false });
+
+    window.addEventListener('touchend', (e: TouchEvent) => {
+      if (e.touches.length === 0) {
+        this.isPanning = false;
+        this.draggingTable = null;
+        this.initialPinchDistance = null;
+        this.initialPinchCenter = null;
+        this.initialPan = null;
+      } else if (e.touches.length === 1) {
+        this.initialPinchDistance = null;
+        this.isPanning = true;
+        const touch = e.touches[0];
+        this.startPanX = touch.clientX - this.panX;
+        this.startPanY = touch.clientY - this.panY;
+      }
+    });
+
+    window.addEventListener('touchcancel', () => {
+      this.isPanning = false;
+      this.draggingTable = null;
+      this.initialPinchDistance = null;
+      this.initialPinchCenter = null;
+      this.initialPan = null;
     });
 
     // Zoom on wheel scroll

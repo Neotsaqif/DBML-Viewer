@@ -166,4 +166,8 @@ export class DbmlEditor {
       run: () => onSave()
     });
   }
+
+  public layout(): void {
+    this.editor.layout();
+  }
 }
